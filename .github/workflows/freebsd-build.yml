@@ -1,6 +1,8 @@
 name: FreeBSD Build
 
 on:
+  pull_request:
+    paths: ['.github/workflows/freebsd-build.yml']
   repository_dispatch:
     types: [freebsd-build]
   workflow_dispatch:
@@ -25,6 +27,7 @@ env:
 
 jobs:
   build-freebsd:
+    if: github.event_name != 'pull_request'
     name: Build FreeBSD x86_64
     runs-on: ubuntu-latest
     permissions:
@@ -57,14 +60,16 @@ jobs:
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
           echo "create_release=$CREATE_RELEASE" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout rustnet source
+      - &checkout-source
+        name: Checkout rustnet source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           repository: ${{ env.RUSTNET_REPO }}
           ref: ${{ steps.vars.outputs.ref }}
 
-      - name: Build on FreeBSD
-        uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1.5.9
+      - &build-archive
+        name: Build on FreeBSD
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         with:
           # Pin to 14.2 for forward-compatible binaries (14.x symbols work on 15.x+)
           release: "14.2"
@@ -125,3 +130,23 @@ jobs:
               --title "RustNet $TAG (FreeBSD)" \
               --notes "FreeBSD x86_64 build for RustNet ${TAG}"
           fi
+
+  test-freebsd:
+    if: github.event_name == 'pull_request'
+    name: Test FreeBSD build without publishing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Select RustNet main for the test build
+        id: vars
+        run: |
+          echo "ref=main" >> "$GITHUB_OUTPUT"
+          echo "tag=pr-${{ github.event.number }}" >> "$GITHUB_OUTPUT"
+      - *checkout-source
+      - *build-archive
+      - name: Check the archive contains the binary
+        run: |
+          archive="rustnet-${{ steps.vars.outputs.tag }}-x86_64-unknown-freebsd"
+          tar -tzf "$archive.tar.gz" | grep -Fx "$archive/rustnet"
